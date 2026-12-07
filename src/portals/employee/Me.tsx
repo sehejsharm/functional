@@ -5,7 +5,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { Avatar, Badge, Card, CardHeader, EmptyState, StatCard, Tabs } from '@/components/ui'
 import { byId, useDB } from '@/lib/db'
 import { useNow } from '@/lib/hooks'
-import { fDateTime, fLongDate, fTime, hotelDateKey, minutesBetween } from '@/lib/time'
+import { fDateTime, fLongDate, fTime, hotelDateKey, minutesBetween, isLive } from '@/lib/time'
 import type { AttendanceMark, Person } from '@/lib/types'
 import { usePersona } from '@/shell/PortalShell'
 import { NoticeCard } from './components'
@@ -64,7 +64,7 @@ function Profile({ person }: { person: Person }) {
   const role = useDB((s) => byId(s.jobRoles, person.jobRoleId))
   const shifts = useDB((s) => s.shifts)
   const now = Date.now()
-  const shift = shifts.find((x) => x.memberIds.includes(person.id) && Date.parse(x.start) <= now && now < Date.parse(x.end)) ?? shifts.find((x) => x.memberIds.includes(person.id))
+  const shift = shifts.find((x) => x.memberIds.includes(person.id) && isLive(x, now)) ?? shifts.find((x) => x.memberIds.includes(person.id))
   const status = person.status ?? 'active'
   return (
     <section className="card overflow-hidden" aria-label="Profile">

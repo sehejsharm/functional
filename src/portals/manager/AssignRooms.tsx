@@ -32,7 +32,8 @@ function useAssignContext(shiftId: string, sopId: string) {
   const sop = byId(assignable, sopId) ?? assignable[0]
   const version = byId(sopVersions, sop?.currentVersionId)
   const today = hotelDateKey(now)
-  const shiftTasks = tasks.filter((t) => t.shiftId === shift.id && hotelDateKey(t.start) === hotelDateKey(shift.start) && t.status !== 'cancelled')
+  const win = shiftWindow(shift, now)
+  const shiftTasks = tasks.filter((t) => t.shiftId === shift.id && Date.parse(t.start) < win.end && Date.parse(t.end) > win.start && t.status !== 'cancelled')
   const roster = people.filter((p) => shift.memberIds.includes(p.id) && p.jobRoleId === version?.jobRoleId)
   const away = (p: Person) => (p.status === 'on_leave' ? 'On leave' : offOn({ cover }, p.id, today) ? 'Time off today' : null)
   const load = (pid: string) => {
@@ -41,14 +42,26 @@ function useAssignContext(shiftId: string, sopId: string) {
     return { rooms: mine.length, open: mine.filter(isOpen).length, minutes: Math.round(mine.reduce((a, t) => a + (Date.parse(t.end) - Date.parse(t.start)) / MIN, 0)), lastEnd }
   }
   const checkedIn = (pid: string) => attendance.some((a) => a.personId === pid && a.date === today && a.mark !== 'pending')
-  const shiftMin = Math.round((Date.parse(shift.end) - Date.parse(shift.start)) / MIN)
+  const shiftMin = Math.round((shiftWindow(shift).end - shiftWindow(shift).start) / MIN)
   const accepting = now < shiftWindow(shift, now).end
-  const defaultStart = toHotelInput(roundUp5(Math.max(now, Date.parse(shift.start)) + 5 * MIN))
+  const defaultStart = toHotelInput(roundUp5(Math.max(now, shiftWindow(shift).start) + 5 * MIN))
   return { now, shift, shifts, people, rooms, assignable, sop, version, roster, away, load, checkedIn, shiftMin, accepting, defaultStart, sopVersions, shiftTasks }
 }
 type Ctx = ReturnType<typeof useAssignContext>
 
 export function AssignRooms() {
+  const { shifts, rooms, sops, sopVersions } = useDB()
+  const missing = !shifts.length ? 'shifts' : !rooms.length ? 'rooms' : !sops.some((s) => !s.retiredAt && byId(sopVersions, s.currentVersionId)?.status === 'published') ? 'a published SOP' : null
+  if (missing) return (
+    <div className="space-y-6">
+      <PageHeader eyebrow="Manager" title="Assign rooms" />
+      <EmptyState icon={Layers} title={`Add ${missing} first`} description={missing === 'a published SOP' ? 'Work is always assigned against a published SOP version. Ask an author to publish one.' : 'Your property admin sets these up in Platform & audit.'} />
+    </div>
+  )
+  return <AssignRoomsInner />
+}
+
+function AssignRoomsInner() {
   const now = useNow(30_000)
   const [params] = useSearchParams()
   const { shifts, people, sops, sopVersions } = useDB()
@@ -177,7 +190,7 @@ function WorkloadPanel({ ctx, extra = {} }: { ctx: Ctx; extra?: Record<string, n
   const members = ctx.people.filter((p) => ctx.shift.memberIds.includes(p.id))
   return (
     <Card>
-      <CardHeader icon={Users} title="Workload" description={`${ctx.shift.name} · ${fTime(ctx.shift.start)} – ${fTime(ctx.shift.end)} · ${fMinutes(ctx.shiftMin)} shift`} />
+      <CardHeader icon={Users} title="Workload" description={`${ctx.shift.name} · ${fClock(ctx.shift.start)} – ${fClock(ctx.shift.end)} · ${fMinutes(ctx.shiftMin)} shift`} />
       <ul className="divide-y divide-line">
         {members.map((p) => {
           const l = ctx.load(p.id)
@@ -215,7 +228,7 @@ function WorkloadPanel({ ctx, extra = {} }: { ctx: Ctx; extra?: Record<string, n
 
 function ShiftTimeline({ ctx }: { ctx: Ctx }) {
   const members = ctx.people.filter((p) => ctx.shift.memberIds.includes(p.id))
-  const s = Date.parse(ctx.shift.start), e = Date.parse(ctx.shift.end)
+  const s = shiftWindow(ctx.shift).start, e = shiftWindow(ctx.shift).end
   const hours = Array.from({ length: Math.round((e - s) / 3600000) + 1 }, (_, i) => s + i * 3600000)
   const rooms = ctx.rooms
   const nowPct = ((ctx.now - s) / (e - s)) * 100
@@ -279,7 +292,7 @@ function SingleAssign({ ctx, sopId, setSopId, reviewed, setReviewed, preRoom, pr
   const startIso = start ? fromHotelInput(start) : ''
   const endIso = startIso && v ? new Date(Date.parse(startIso) + v.timeTargetMin * MIN).toISOString() : ''
   const late = !!endIso && Date.parse(endIso) > shiftWindow(ctx.shift).end
-  const early = !!startIso && Date.parse(startIso) < Date.parse(ctx.shift.start)
+  const early = !!startIso && Date.parse(startIso) < shiftWindow(ctx.shift).start
   const past = !!startIso && Date.parse(startIso) < ctx.now - 2 * MIN
   const blockerOf = (r: Room) => (v && sopId ? assignBlocker({ sopId, roomId: r.id, shiftId: ctx.shift.id, start: startIso || ctx.shift.start }) : 'Choose an SOP first')
   const room = byId(ctx.rooms, roomId)
@@ -345,7 +358,7 @@ function SingleAssign({ ctx, sopId, setSopId, reviewed, setReviewed, preRoom, pr
 
         <StepCard n={4} title="Time & priority" done={steps[3]} hint="Hotel time (Colombo), not this device’s clock">
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Start" htmlFor="start" required error={early ? `The shift starts at ${fTime(ctx.shift.start)}.` : undefined} hint={past && !early ? 'This start is in the past — the room will show as overdue.' : undefined}>
+            <Field label="Start" htmlFor="start" required error={early ? `The shift starts at ${fClock(ctx.shift.start)}.` : undefined} hint={past && !early ? 'This start is in the past — the room will show as overdue.' : undefined}>
               <Input id="start" type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} invalid={early} />
             </Field>
             <Field label="Finish" htmlFor="finish" hint={v ? `Start + ${v.timeTargetMin} min SOP target` : undefined} error={late ? `Ends after the shift closes at ${fClock(ctx.shift.end)}.` : undefined}>
@@ -421,7 +434,7 @@ function BulkAssign({ ctx, sopId, setSopId, reviewed, setReviewed }: { ctx: Ctx;
     const cursor: Record<string, number> = {}
     staff.forEach((pid) => { cursor[pid] = Math.max(Date.parse(startIso), ctx.load(pid).lastEnd ? ctx.load(pid).lastEnd + BUFFER_MIN * MIN : 0) })
     // The first start must fall inside the shift (and so on its hotel date) — otherwise the one-open-task rule could be sidestepped.
-    const outside = Date.parse(startIso) < Date.parse(ctx.shift.start) ? 'Starts before the shift opens' : Date.parse(startIso) >= Date.parse(ctx.shift.end) ? 'Starts after the shift closes' : null
+    const outside = Date.parse(startIso) < shiftWindow(ctx.shift).start ? 'Starts before the shift opens' : Date.parse(startIso) >= shiftWindow(ctx.shift).end ? 'Starts after the shift closes' : null
     return order.map((r, i) => {
       const pid = staff[i % staff.length]
       const s = roundUp5(cursor[pid]), e = s + v.timeTargetMin * MIN

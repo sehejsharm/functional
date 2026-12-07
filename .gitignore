@@ -9,3 +9,7 @@ worker/.wrangler
 
 # Agent worktrees
 .claude/worktrees/
+e2e/.keys.json
+e2e/out/
+e2e/.keys.json
+e2e/out/

@@ -9,7 +9,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Avatar, Badge, Button, Drawer, EmptyState, KeyValue, Menu, Modal, OptionCard, ProgressBar, Timeline, Tooltip, type MenuItem, type TimelineItem } from '@/components/ui'
 import { byId, useDB } from '@/lib/db'
 import { useNow } from '@/lib/hooks'
-import { fDateTime, fTime, hotelDateKey, MIN } from '@/lib/time'
+import { fDateTime, fTime, hotelDateKey, MIN, fClock } from '@/lib/time'
 import { prompt, toast } from '@/lib/toast'
 import type { Priority, Task } from '@/lib/types'
 import { usePersona } from '@/shell/PortalShell'
@@ -237,7 +237,7 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string | null; onClose
             ['Staff member', <PersonCell key="p" person={L.person(t.personId)} sub={L.person(t.personId)?.title} size={24} />],
             ['Guest', <span key="g" className="flex flex-col gap-0.5">{room.guestName ?? 'No guest in residence'}<OccupancyChip occ={room.occupancy} /></span>],
             ['Window · hotel time', fWindow(t)],
-            ['Shift', shift ? `${shift.name} · ${fTime(shift.start)} – ${fTime(shift.end)}` : '—'],
+            ['Shift', shift ? `${shift.name} · ${fClock(shift.start)} – ${fClock(shift.end)}` : '—'],
             ['Location', `Floor ${room.floor} · ${room.wing} wing${room.vip ? ' · VIP' : ''}`],
             ['Assigned by', L.name(t.assignedById)],
             ['Started', t.startedAt ? fDateTime(t.startedAt) : '—'],

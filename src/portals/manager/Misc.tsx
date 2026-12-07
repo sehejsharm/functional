@@ -154,7 +154,7 @@ export function ManagerOverview() {
 
         <div className="min-w-0 space-y-6">
           <Card>
-            <CardHeader icon={Users} title="Team progress now" description={`${shift.name} shift · ${fTime(shift.start)} – ${fTime(shift.end)}`} />
+            <CardHeader icon={Users} title="Team progress now" description={`${shift.name} shift · ${fClock(shift.start)} – ${fClock(shift.end)}`} />
             <ul className="divide-y divide-line">
               {crew.map((p) => {
                 const mine = onShift.filter((t) => t.personId === p.id)

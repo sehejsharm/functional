@@ -6,7 +6,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Badge, Button, Card, EmptyState, Segmented, ShiftEventInterstitial, Skeleton } from '@/components/ui'
 import { byId, useDB } from '@/lib/db'
 import { useFirstLoad, useNow } from '@/lib/hooks'
-import { fLongDate, fTime, hotelDateKey, minutesBetween, isLive, shiftWindow } from '@/lib/time'
+import { fLongDate, fTime, hotelDateKey, minutesBetween, isLive, shiftWindow, fClock } from '@/lib/time'
 import type { Person, Shift, Task } from '@/lib/types'
 import { confirm, toast } from '@/lib/toast'
 import { relTime, usePersona } from '@/shell/PortalShell'
@@ -77,7 +77,7 @@ function ShiftHeader({ person, shift, tasks, now }: { person: Person; shift?: Sh
   const done = tasks.filter((t) => t.status === 'done').length
   const awaiting = tasks.filter((t) => t.status === 'awaiting_verification').length
   const total = tasks.length
-  const start = shift ? Date.parse(shift.start) : 0
+  const start = shift ? shiftWindow(shift).start : 0
   const end = shift ? shiftWindow(shift, now).end : 0
   const timeLabel = !shift ? '' : now < start ? `Starts in ${fDuration(start - now)}` : now >= end ? 'Shift over' : `${fDuration(end - now)} left`
 
@@ -95,7 +95,7 @@ function ShiftHeader({ person, shift, tasks, now }: { person: Person; shift?: Sh
           <div className="eyebrow">{fLongDate(now)}</div>
           <h1 className="mt-1 text-[22px] font-semibold leading-tight text-ink sm:text-2xl">{greeting(now)}, {firstName(person)}</h1>
           <p className="mt-1 text-sm text-ink-2">
-            {shift ? <>{shift.name} shift · <span className="tabular">{fTime(shift.start)} – {fTime(shift.end)}</span><span className="max-sm:hidden"> · {role?.name ?? person.title}</span></> : 'You are not on today’s roster.'}
+            {shift ? <>{shift.name} shift · <span className="tabular">{fClock(shift.start)} – {fClock(shift.end)}</span><span className="max-sm:hidden"> · {role?.name ?? person.title}</span></> : 'You are not on today’s roster.'}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -362,7 +362,7 @@ function ShiftQueue({ tasks, cancelled, now, nextId, shift }: { tasks: Task[]; c
       <div className="border-b border-line px-4 pb-3 pt-4 sm:px-5">
         <div className="flex items-baseline justify-between gap-3">
           <h2 className="text-[15px] font-semibold text-ink">Full shift</h2>
-          <span className="text-xs text-muted tabular">{tasks.length} room{tasks.length === 1 ? '' : 's'}{shift ? ` · ${fTime(shift.start)} – ${fTime(shift.end)}` : ''}</span>
+          <span className="text-xs text-muted tabular">{tasks.length} room{tasks.length === 1 ? '' : 's'}{shift ? ` · ${fClock(shift.start)} – ${fClock(shift.end)}` : ''}</span>
         </div>
         <div className="scrollbar-none -mx-4 mt-3 overflow-x-auto px-4 sm:mx-0 sm:px-0">
           <Segmented value={filter} onChange={setFilter} className="max-sm:[&>button]:min-h-10"

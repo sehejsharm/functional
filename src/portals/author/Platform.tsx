@@ -17,8 +17,8 @@ function PasskeyReveal({ passkey, name, onClose }: { passkey: string | null; nam
   const [copied, setCopied] = useState(false)
   return (
     <Drawer open={!!passkey} onClose={onClose} title={`Passkey for ${name}`}>
-      <p className="text-sm text-sage-300">Give this to {name} in person. It is shown once and cannot be looked up again — reset it if it is lost.</p>
-      <div className="mt-4 rounded-xl bg-sage-100 p-4 text-center font-mono text-2xl tracking-[0.2em] text-ink">{passkey?.replace(/(.{6})(.{6})(.{5})/, '$1 $2 $3')}</div>
+      <p className="text-sm text-muted">Give this to {name} in person. It is shown once and cannot be looked up again — reset it if it is lost.</p>
+      <div className="mt-4 rounded-xl bg-surface-2 p-4 text-center font-mono text-2xl tracking-[0.2em] text-ink">{passkey?.replace(/(.{6})(.{6})(.{5})/, '$1 $2 $3')}</div>
       <Button variant="gold" className="mt-4 w-full" onClick={() => { void navigator.clipboard.writeText(passkey ?? ''); setCopied(true) }}><Copy size={16} /> {copied ? 'Copied' : 'Copy passkey'}</Button>
     </Drawer>
   )
@@ -31,7 +31,7 @@ function GrantPicker({ value, onChange }: { value: Grant[]; onChange: (g: Grant[
         const g = value.find((x) => x.portal === p)
         return (
           <div key={p} className="flex items-center gap-3">
-            <label className="flex w-28 items-center gap-2 text-sm capitalize text-white">
+            <label className="flex w-28 items-center gap-2 text-sm capitalize text-ink">
               <input type="checkbox" className="accent-[rgb(201,162,75)]" checked={!!g} onChange={(e) => onChange(e.target.checked ? [...value, { portal: p, tier: 'base' }] : value.filter((x) => x.portal !== p))} />{p}
             </label>
             {g && <select className="input !w-auto !py-1.5" value={g.tier} onChange={(e) => onChange(value.map((x) => (x.portal === p ? { ...x, tier: e.target.value as Tier } : x)))}>
@@ -77,13 +77,13 @@ export function People() {
     <Section title={`Roster · ${people.length} people`} right={<Button variant="gold" disabled={!jobRoles.length} onClick={openNew}><Plus size={16} /> Add person</Button>}>
       {err && <p className="mb-3 text-sm text-danger">{err}</p>}
       {!jobRoles.length && <p className="mb-3 text-sm text-amber">Add a job role first.</p>}
-      <ul className="divide-y divide-white/5">
+      <ul className="divide-y divide-line">
         {people.map((p) => {
           const a = accounts.find((x) => x.personId === p.id)
           return (
             <li key={p.id} className="flex flex-wrap items-center gap-3 py-3">
               <Avatar initials={p.initials} size={34} />
-              <div className="min-w-0 flex-1"><div className="font-semibold text-white">{p.name}</div><div className="text-xs text-sage-300">{byId(jobRoles, p.jobRoleId)?.name}{p.title && p.title !== byId(jobRoles, p.jobRoleId)?.name ? ` · ${p.title}` : ''}</div></div>
+              <div className="min-w-0 flex-1"><div className="font-semibold text-ink">{p.name}</div><div className="text-xs text-muted">{byId(jobRoles, p.jobRoleId)?.name}{p.title && p.title !== byId(jobRoles, p.jobRoleId)?.name ? ` · ${p.title}` : ''}</div></div>
               <div className="flex flex-wrap gap-1">{a ? a.grants.map((g) => <Pill key={g.portal} tone={g.tier === 'base' ? 'neutral' : 'gold'}>{g.portal}{g.tier !== 'base' ? ` · ${g.tier}` : ''}</Pill>) : <Pill tone="warn">No sign-in</Pill>}
                 {a?.disabled && <Pill tone="danger">Disabled</Pill>}</div>
               <div className="flex gap-1">
@@ -102,7 +102,7 @@ export function People() {
             {jobRoles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
           <label className="block"><span className="label">Title shown in the app (optional)</span><input className="input" placeholder="e.g. Housekeeping shift manager" value={edit.person.title} onChange={(e) => setEdit({ ...edit, person: { ...edit.person, title: e.target.value } })} /></label>
           <div><span className="label">Sign-in access</span><GrantPicker value={edit.grants} onChange={(grants) => setEdit({ ...edit, grants })} />
-            <p className="mt-2 text-xs text-sage-300">{edit.account ? 'Changes apply at their next screen load.' : edit.grants.length ? 'A passkey is created when you save.' : 'Without access they appear on the roster but cannot sign in.'}</p></div>
+            <p className="mt-2 text-xs text-muted">{edit.account ? 'Changes apply at their next screen load.' : edit.grants.length ? 'A passkey is created when you save.' : 'Without access they appear on the roster but cannot sign in.'}</p></div>
           <Button variant="gold" className="w-full" disabled={!edit.person.name.trim()} onClick={() => void save()}>Save</Button>
         </div>}
       </Drawer>
@@ -118,9 +118,9 @@ export function Shifts() {
   return (
     <Section title="Shifts" right={<Button variant="gold" onClick={() => setEdit(blank())}><Plus size={16} /> Add shift</Button>}>
       {!shifts.length ? <Empty title="No shifts yet" body="Add the shifts your team works, e.g. Morning 06:00–14:00." /> : (
-        <ul className="divide-y divide-white/5">{shifts.map((s) => (
+        <ul className="divide-y divide-line">{shifts.map((s) => (
           <li key={s.id} className="flex flex-wrap items-center gap-3 py-3">
-            <div className="flex-1"><div className="font-semibold text-white">{s.name} · {s.start}–{s.end}</div><div className="text-xs text-sage-300">{s.team} · {s.memberIds.length} rostered · target {s.staffTarget}</div></div>
+            <div className="flex-1"><div className="font-semibold text-ink">{s.name} · {s.start}–{s.end}</div><div className="text-xs text-muted">{s.team} · {s.memberIds.length} rostered · target {s.staffTarget}</div></div>
             <Button size="sm" variant="ghost" onClick={() => setEdit(s)}>Edit</Button>
             <Button size="sm" variant="ghost" onClick={() => { if (confirm(`Delete ${s.name}?`)) dispatch({ type: 'deleteShift', shiftId: s.id }) }}><Trash2 size={14} /></Button>
           </li>))}</ul>
@@ -136,10 +136,10 @@ export function Shifts() {
           </div>
           <div><span className="label">Rostered people</span>
             <div className="grid gap-1.5">{people.map((p) => (
-              <label key={p.id} className={clsx('flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm', edit.memberIds.includes(p.id) ? 'border-gold-500 bg-gold-500/10' : 'border-white/10')}>
+              <label key={p.id} className={clsx('flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm', edit.memberIds.includes(p.id) ? 'border-gold-500 bg-gold-500/10' : 'border-line')}>
                 <input type="checkbox" className="accent-[rgb(201,162,75)]" checked={edit.memberIds.includes(p.id)} onChange={(e) => setEdit({ ...edit, memberIds: e.target.checked ? [...edit.memberIds, p.id] : edit.memberIds.filter((x) => x !== p.id) })} />{p.name}
               </label>))}</div></div>
-          <p className="text-xs text-sage-300">An end time before the start time runs past midnight.</p>
+          <p className="text-xs text-muted">An end time before the start time runs past midnight.</p>
           <Button variant="gold" className="w-full" disabled={!edit.name.trim()} onClick={() => { dispatch({ type: 'upsertShift', shift: edit }); setEdit(null) }}>Save shift</Button>
         </div>}
       </Drawer>
@@ -167,9 +167,9 @@ export function Rooms() {
       <div className="mt-3 flex gap-3"><input className="input" placeholder="Add many: 101 102 103 201 202…" value={bulk} onChange={(e) => setBulk(e.target.value)} /><Button variant="primary" onClick={addBulk} disabled={!bulk.trim()}>Add all</Button></div>
       <div className="mt-5 grid grid-cols-3 gap-2 sm:grid-cols-6 lg:grid-cols-10">
         {[...rooms].sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true })).map((r) => (
-          <div key={r.id} className="group relative rounded-xl border border-white/10 px-2 py-2 text-center">
-            <div className="font-display text-lg font-bold text-white">{r.number}</div><div className="text-[10px] text-sage-300">Floor {r.floor}{r.wing ? ` · ${r.wing}` : ''}</div>
-            <button aria-label={`Delete room ${r.number}`} onClick={() => dispatch({ type: 'deleteRoom', roomId: r.id })} className="absolute right-1 top-1 hidden text-sage-300 hover:text-danger group-hover:block"><Trash2 size={12} /></button>
+          <div key={r.id} className="group relative rounded-xl border border-line px-2 py-2 text-center">
+            <div className="font-display text-lg font-bold text-ink">{r.number}</div><div className="text-[10px] text-muted">Floor {r.floor}{r.wing ? ` · ${r.wing}` : ''}</div>
+            <button aria-label={`Delete room ${r.number}`} onClick={() => dispatch({ type: 'deleteRoom', roomId: r.id })} className="absolute right-1 top-1 hidden text-muted hover:text-danger group-hover:block"><Trash2 size={12} /></button>
           </div>))}
       </div>
     </Section>
@@ -181,7 +181,7 @@ export function JobRolesAdmin() {
   const [name, setName] = useState(''); const [team, setTeam] = useState('Housekeeping')
   return (
     <Section title="Job roles">
-      <ul className="mb-4 divide-y divide-white/5">{jobRoles.map((r) => (
+      <ul className="mb-4 divide-y divide-line">{jobRoles.map((r) => (
         <li key={r.id} className="flex items-center gap-3 py-2">
           <input className="input" defaultValue={r.name} onBlur={(e) => e.target.value !== r.name && dispatch({ type: 'upsertJobRole', role: { ...r, name: e.target.value } })} aria-label="Role name" />
           <input className="input" defaultValue={r.team} onBlur={(e) => e.target.value !== r.team && dispatch({ type: 'upsertJobRole', role: { ...r, team: e.target.value } })} aria-label="Team" />
@@ -209,12 +209,12 @@ export function PropertySettings() {
           <label className="block"><span className="label">Hotel time zone</span><select className="input" value={p.timeZone} onChange={(e) => setP({ ...p, timeZone: e.target.value })}>{ZONES.map((z) => <option key={z}>{z}</option>)}</select></label>
           <label className="block"><span className="label">SOP code numbering</span><input className="input" value={p.codeScheme} onChange={(e) => setP({ ...p, codeScheme: e.target.value })} /></label>
           <label className="block"><span className="label">Default time target (minutes)</span><input type="number" min={1} className="input" value={p.defaultTimeTargetMin} onChange={(e) => setP({ ...p, defaultTimeTargetMin: Number(e.target.value) })} />
-            <span className="mt-1 block text-xs text-sage-300">A time target must never override safety or guest privacy.</span></label>
+            <span className="mt-1 block text-xs text-muted">A time target must never override safety or guest privacy.</span></label>
           <Button variant="gold" onClick={() => dispatch({ type: 'updateProperty', patch: { name: p.name, city: p.city, timeZone: p.timeZone, codeScheme: p.codeScheme, defaultTimeTargetMin: p.defaultTimeTargetMin } })}>Save property</Button>
         </div>
       </Section>
       <Section title="Join link">
-        <p className="text-sm text-sage-300">New staff open this link to ask to join a shift team. Requests appear in Manager → Join requests.</p>
+        <p className="text-sm text-muted">New staff open this link to ask to join a shift team. Requests appear in Manager → Join requests.</p>
         <div className="mt-3 flex gap-2"><input className="input" readOnly value={joinLink} /><Button variant="primary" onClick={() => void navigator.clipboard.writeText(joinLink)}><Copy size={14} /></Button></div>
       </Section>
     </div>
@@ -227,7 +227,7 @@ export function AccessRequests() {
   return (
     <Section title="Access requests">
       {!reqs.length ? <Empty title="No requests" body="When someone asks for a locked screen, it shows here. Raise their access in People & access." /> : (
-        <ul className="divide-y divide-white/5 text-sm">{reqs.map((r) => <li key={r.id} className="flex justify-between py-2"><span><b className="text-white">{byId(people, r.actorId)?.name}</b> asked for {r.detail}</span><span className="text-xs text-sage-300">{fDateTime(r.at)}</span></li>)}</ul>
+        <ul className="divide-y divide-line text-sm">{reqs.map((r) => <li key={r.id} className="flex justify-between py-2"><span><b className="text-ink">{byId(people, r.actorId)?.name}</b> asked for {r.detail}</span><span className="text-xs text-muted">{fDateTime(r.at)}</span></li>)}</ul>
       )}
     </Section>
   )

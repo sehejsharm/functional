@@ -43,3 +43,14 @@ npm run db:migrate:local
 npm run dev:api        # http://localhost:8787
 npm run dev            # http://localhost:5173
 ```
+
+Browser tests (Playwright) run against a fresh local backend and a build served on :4173
+(`VITE_API_URL=http://localhost:8787 npm run build && npx vite preview --port 4173`):
+
+```bash
+npm run e2e:seed       # creates a property, staff with passkeys, rooms, shifts, a published SOP and work in progress
+npm run e2e:screens    # opens every screen as the admin and as an employee; reports render errors
+npm run e2e:flow       # check in → work a room with a photo → send for verification → manager verifies
+```
+
+SOP review is switched off (`REVIEW_REQUIRED` in `src/lib/domain.ts`): authors publish directly.
