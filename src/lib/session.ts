@@ -12,6 +12,11 @@ interface Session {
   account: SessionAccount | null
   portal: Portal | null
   switching: string | null
+  /** Notification ids this browser has already seen. */
+  seenNotifications: string[]
+  markNotificationsSeen: (ids: string[]) => void
+  commandOpen: boolean
+  setCommandOpen: (v: boolean) => void
   signIn: (passkey: string) => Promise<Portal>
   signOut: () => Promise<void>
   refreshAccount: () => Promise<void>
@@ -25,7 +30,9 @@ export const primaryPortal = (grants: RoleGrant[]): Portal => ORDER.find((p) => 
 export const useSession = create<Session>()(
   persist(
     (set, get) => ({
-      token: null, account: null, portal: null, switching: null,
+      token: null, account: null, portal: null, switching: null, seenNotifications: [], commandOpen: false,
+      markNotificationsSeen: (ids) => set((st) => ({ seenNotifications: [...new Set([...st.seenNotifications, ...ids])].slice(-500) })),
+      setCommandOpen: (commandOpen) => set({ commandOpen }),
       signIn: async (passkey) => {
         const r = await api<{ token: string; account: SessionAccount }>('/auth/login', { method: 'POST', json: { passkey } })
         setToken(r.token)
@@ -46,7 +53,7 @@ export const useSession = create<Session>()(
     }),
     {
       name: 'mise-session-v2',
-      partialize: ({ token, account, portal }) => ({ token, account, portal }),
+      partialize: ({ token, account, portal, seenNotifications }) => ({ token, account, portal, seenNotifications }),
       onRehydrateStorage: () => (s) => { if (s?.token) setToken(s.token) },
     },
   ),

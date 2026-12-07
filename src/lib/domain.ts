@@ -1,7 +1,7 @@
 // The single source of truth for every write in Mise. The Cloudflare Durable Object runs these
 // functions authoritatively; the browser runs the same ones optimistically so the UI moves instantly.
 import type {
-  AckEvent, AttendanceMark, Attendance, AuditEntry, CoverItem, CoverKind, Feedback, FeedbackLane, Issue, JobRole, JoinRequest, Notice,
+  AckEvent, AttendanceMark, Attendance, AuditEntry, CoverItem, CoverKind, Feedback, FeedbackLane, Issue, IssueCategory, IssueSeverity, IssueStatus, JobRole, JoinRequest, Notice,
   Person, Portal, Priority, Property, ReviewDecision, Room, Shift, Sop, SopStep, SopVersion, Task, Tier,
 } from './types'
 import { hotelDateKey, isLive, setHotelTimeZone } from './time'
@@ -37,19 +37,25 @@ export type Action =
   | { type: 'verifyTask'; taskId: string }
   | { type: 'endUrgent'; taskId: string; reason: string }
   | { type: 'markUrgentSeen'; taskId: string }
-  | { type: 'reportIssue'; id: string; taskId: string; text: string }
-  | { type: 'resolveIssue'; issueId: string }
+  | { type: 'reportIssue'; id: string; taskId: string | null; text: string; category?: IssueCategory; severity?: IssueSeverity; title?: string; roomId?: string }
+  | { type: 'updateIssue'; issueId: string; status?: IssueStatus; assignedToId?: string | null; note?: string; severity?: IssueSeverity }
+  | { type: 'returnTask'; taskId: string; note: string }
+  | { type: 'cancelTask'; taskId: string; reason: string }
+  | { type: 'reassignTask'; taskId: string; personId: string }
+  | { type: 'retireSop'; sopId: string }
+  | { type: 'restoreSop'; sopId: string }
+  | { type: 'setRoomStatus'; roomId: string; occupancy?: Room['occupancy']; vip?: boolean; guestName?: string }
   | { type: 'checkIn'; id: string; mark?: AttendanceMark }
   | { type: 'endShift'; id: string; early: boolean }
   | { type: 'requestTimeOff'; id: string; shiftId: string; date: string; note: string }
   | { type: 'openRef'; id: string; kind: 'sop' | 'notice'; refId: string }
   | { type: 'acknowledge'; id: string; kind: 'sop' | 'notice'; refId: string; reply?: string }
-  | { type: 'assignTask'; id: string; shiftId: string; personId: string; roomId: string; start: string; end: string; priority: Priority; sopId: string }
+  | { type: 'assignTask'; id: string; shiftId: string; personId: string; roomId: string; start: string; end: string; priority: Priority; sopId: string; notes?: string }
   | { type: 'setTaskMode'; taskId: string; mode: Task['mode'] }
   | { type: 'decideCover'; coverId: string; status: CoverItem['status'] }
-  | { type: 'approveBackup'; id: string; shiftId: string; date: string; personId: string; backupId: string }
+  | { type: 'approveBackup'; id: string; shiftId: string; date: string; personId: string; backupId: string; coverId?: string }
   | { type: 'saveNoticeTemplate'; id: string; title: string; body: string; replyNeeded: boolean }
-  | { type: 'sendNotice'; id: string; title: string; body: string; replyNeeded: boolean; audience: 'team' | 'people'; teamShiftId?: string; recipientIds: string[] }
+  | { type: 'sendNotice'; id: string; title: string; body: string; replyNeeded: boolean; audience: 'team' | 'people'; teamShiftId?: string; recipientIds: string[]; priority?: Notice['priority']; expiresAt?: string }
   | { type: 'decideJoin'; joinId: string; status: 'approved' | 'declined'; personId?: string }
   | { type: 'saveDraft'; version: SopVersion }
   | { type: 'newDraftFrom'; id: string; sopId: string; versionId: string | null; seedNote?: { feedbackId: string; text: string; stepId?: string } }
@@ -66,6 +72,11 @@ export type Action =
   | { type: 'deleteShift'; shiftId: string }
   | { type: 'upsertPerson'; person: Person }
   | { type: 'requestAccess'; feature: string; tier: Tier }
+  | { type: 'note'; action: string; detail: string }
+  | { type: 'setTaskPriority'; taskId: string; priority: Priority }
+  | { type: 'createDraft'; version: SopVersion; department?: string }
+  | { type: 'setSopMeta'; sopId: string; department?: string; code?: string }
+  | { type: 'reopenFeedback'; feedbackId: string }
   | { type: 'updateProperty'; patch: Partial<Pick<Property, 'name' | 'city' | 'timeZone' | 'codeScheme' | 'defaultTimeTargetMin'>> }
 
 export type ActionResult = { ok: true; state: State; value?: unknown } | { ok: false; error: string }
@@ -155,14 +166,32 @@ export function apply(s0: State, actor: Actor, a: Action, now: string): { state:
       const required = t.mode === 'standard' ? v.steps.filter((x, i) => x.requireCheck || i === v.steps.length - 1) : v.steps
       need(required.every((x) => t.doneStepIds.includes(x.id)), 'Tick every step first')
       // Rooms without a recorded-check step complete straight away; others wait for independent verification.
-      if (v.steps.some((x) => x.requireCheck)) { patchTask(t.id, { status: 'awaiting_verification' }); log('task.verification_requested', t.id) }
-      else { patchTask(t.id, { status: 'done', completedAt: now }); log('task.completed', t.id) }
+      if (v.steps.some((x) => x.requireCheck)) { patchTask(t.id, { status: 'awaiting_verification', completedAt: now, returned: undefined }); log('task.verification_requested', t.id) }
+      else { patchTask(t.id, { status: 'done', completedAt: now, returned: undefined }); log('task.completed', t.id) }
       break
     }
     case 'verifyTask': {
       need(mgr, 'Only a manager can verify'); const t = task(a.taskId)
       need(t.personId !== me, 'Verification must be independent'); need(t.status === 'awaiting_verification', 'Nothing to verify')
-      patchTask(t.id, { status: 'done', completedAt: now }); log('task.verified', t.id); break
+      patchTask(t.id, { status: 'done', completedAt: t.completedAt ?? now, verifiedById: me, verifiedAt: now }); log('task.verified', t.id); break
+    }
+    case 'returnTask': {
+      need(mgr, 'Only a manager can send a room back'); const t = task(a.taskId)
+      need(t.status === 'awaiting_verification', 'Nothing to send back'); need(t.personId !== me, 'Verification must be independent')
+      const note = str(a.note, 500, 'Reason').trim(); need(note, 'Say what needs fixing')
+      patchTask(t.id, { status: 'in_progress', completedAt: undefined, returned: { byId: me, at: now, note } }); log('task.returned', `${t.id}: ${note}`); break
+    }
+    case 'cancelTask': {
+      need(mgr, 'Managers only'); const t = task(a.taskId); need(t.status !== 'done' && t.status !== 'cancelled', 'This room is already closed')
+      const reason = str(a.reason, 300, 'Reason').trim(); need(reason, 'Give a reason')
+      patchTask(t.id, { status: 'cancelled', cancelled: { byId: me, at: now, reason } }); log('task.cancelled', `${t.id}: ${reason}`); break
+    }
+    case 'reassignTask': {
+      need(mgr, 'Managers only'); const t = task(a.taskId)
+      need(t.status === 'scheduled' || t.status === 'in_progress', 'Only open rooms can move'); need(t.personId !== a.personId, 'Already theirs')
+      const p = s.people.find((x) => x.id === a.personId) ?? fail('Unknown staff member')
+      need(p.jobRoleId === version(t.sopVersionId).jobRoleId, 'This SOP is for a different role')
+      patchTask(t.id, { personId: p.id, assignedById: me }); log('task.reassigned', `${t.id} → ${p.name}`); break
     }
     case 'endUrgent': {
       need(mgr, 'Managers only'); const t = task(a.taskId); need(t.priority === 'urgent', 'Not urgent')
@@ -170,11 +199,31 @@ export function apply(s0: State, actor: Actor, a: Action, now: string): { state:
     }
     case 'markUrgentSeen': { const t = ownTask(a.taskId); if (t.urgentEnded) patchTask(t.id, { urgentEnded: { ...t.urgentEnded, seen: true } }); break }
     case 'reportIssue': {
-      const t = ownTask(a.taskId); fresh(s.issues, a.id)
-      s.issues = [{ id: a.id, propertyId: P, taskId: t.id, personId: me, text: str(a.text, 1000, 'Issue'), at: now, status: 'open' }, ...s.issues]
-      log('task.issue_reported', `${t.id}: ${a.text}`); break
+      fresh(s.issues, a.id)
+      const t = a.taskId ? ownTask(a.taskId) : undefined
+      const text = str(a.text, 2000, 'Issue').trim(); need(text, 'Say what happened')
+      const cats: IssueCategory[] = ['guest', 'maintenance', 'supplies', 'safety', 'lost_found', 'other']; const sev: IssueSeverity[] = ['low', 'medium', 'high', 'critical']
+      const roomId = a.roomId ?? t?.roomId; if (roomId) need(s.rooms.some((r) => r.id === roomId), 'Unknown room')
+      const issue: Issue = { id: a.id, propertyId: P, taskId: t?.id, roomId, reportedById: me, category: cats.includes(a.category!) ? a.category! : 'other',
+        severity: sev.includes(a.severity!) ? a.severity! : 'medium', title: str(a.title ?? text, 300, 'Title').slice(0, 80), text, status: 'open', at: now,
+        updates: [{ at: now, byId: me, text: 'Reported', status: 'open' }] }
+      s.issues = [issue, ...s.issues]; value = issue
+      log('issue.reported', `${issue.title}${t ? ` · ${t.id}` : ''}`); break
     }
-    case 'resolveIssue': { need(mgr, 'Managers only'); s.issues = s.issues.map((i) => (i.id === a.issueId ? { ...i, status: 'resolved' } : i)); log('issue.resolved', a.issueId); break }
+    case 'updateIssue': {
+      need(mgr, 'Managers only'); const i = s.issues.find((x) => x.id === a.issueId) ?? fail('Issue not found')
+      if (a.status) need(['open', 'in_progress', 'resolved'].includes(a.status), 'Bad status')
+      if (a.assignedToId) need(s.people.some((p) => p.id === a.assignedToId), 'Unknown person')
+      const note = a.note ? str(a.note, 1000, 'Note') : ''
+      s.issues = s.issues.map((x) => x.id !== i.id ? x : {
+        ...x, ...(a.status ? { status: a.status } : {}), ...(a.severity ? { severity: a.severity } : {}),
+        ...(a.assignedToId !== undefined ? { assignedToId: a.assignedToId ?? undefined } : {}),
+        ...(a.status === 'resolved' ? { resolvedAt: now, resolvedById: me } : a.status ? { resolvedAt: undefined, resolvedById: undefined } : {}),
+        updates: [...x.updates, { at: now, byId: me, text: note || (a.status ? `Status → ${a.status.replace('_', ' ')}` : a.assignedToId !== undefined ? 'Reassigned' : 'Updated'), status: a.status }],
+      })
+      log(`issue.${a.status ?? 'updated'}`, i.id); break
+    }
+
     case 'checkIn': {
       need(emp, 'Employees only'); fresh(s.attendance, a.id)
       const date = hotelDateKey(now)
@@ -222,10 +271,12 @@ export function apply(s0: State, actor: Actor, a: Action, now: string): { state:
       need(sh.memberIds.includes(a.personId), 'Not rostered on this shift')
       need(Date.parse(a.end) > Date.parse(a.start), 'Finish must be after start')
       need(['standard', 'high', 'urgent'].includes(a.priority), 'Bad priority')
-      need(!s.tasks.some((t) => t.roomId === a.roomId && t.status !== 'done' && Date.parse(t.start) < Date.parse(a.end) && Date.parse(a.start) < Date.parse(t.end)), 'That room already has an open job in this slot')
+      const blocker = assignBlocker(s, a); need(!blocker, blocker ?? '')
+      need(!s.tasks.some((t) => t.roomId === a.roomId && t.status !== 'done' && t.status !== 'cancelled' && Date.parse(t.start) < Date.parse(a.end) && Date.parse(a.start) < Date.parse(t.end)), 'That room already has an open job in this slot')
       const t: Task = {
         id: a.id, propertyId: P, shiftId: a.shiftId, personId: a.personId, roomId: a.roomId, sopVersionId: v.id, start: a.start, end: a.end,
         priority: a.priority, status: 'scheduled', doneStepIds: [], photoStepIds: [], photoKeys: {}, mode: 'guided', assignedById: me, reviewedVersionConfirmed: true,
+        ...(a.notes?.trim() ? { notes: str(a.notes, 500, 'Notes').trim() } : {}),
       }
       s.tasks = [...s.tasks, t]; value = t
       log('task.assigned', `${a.roomId} → ${a.personId} (${v.code} ${v.version})`); break
@@ -243,6 +294,7 @@ export function apply(s0: State, actor: Actor, a: Action, now: string): { state:
       // Eligibility is re-checked here, at approval time.
       need(b.jobRoleId === p.jobRoleId, 'Backup is not qualified for this job'); need(!sh.memberIds.includes(b.id), 'Backup is already on this shift')
       need(!s.cover.some((c) => c.personId === b.id && c.date === a.date && c.kind === 'time_off' && c.status !== 'declined'), 'Backup has time off that day')
+      if (a.coverId) s.cover = s.cover.map((c) => (c.id === a.coverId ? { ...c, status: 'approved' as const } : c))
       s.cover = [...s.cover, { id: a.id, propertyId: P, kind: 'backup', personId: a.personId, backupId: a.backupId, shiftId: a.shiftId, date: a.date, note: 'Backup approved', status: 'approved' }]
       s.shifts = s.shifts.map((x) => (x.id === a.shiftId ? { ...x, memberIds: [...new Set([...x.memberIds.filter((m) => m !== a.personId), a.backupId])] } : x))
       log('cover.backup_approved', `${b.name} covers ${p.name} on ${sh.name} ${a.date}`); break
@@ -257,7 +309,8 @@ export function apply(s0: State, actor: Actor, a: Action, now: string): { state:
       need(a.recipientIds.length > 0 && a.recipientIds.every((id) => s.people.some((p) => p.id === id)), 'Choose who to send it to')
       need(a.title.trim().length > 0, 'Give the notice a title')
       s.notices = [{ id: a.id, propertyId: P, title: str(a.title, 120, 'Title'), body: str(a.body, 2000, 'Body'), replyNeeded: !!a.replyNeeded, sample: false,
-        audience: a.audience, teamShiftId: a.teamShiftId, recipientIds: [...new Set(a.recipientIds)], sentAt: now, sentById: me }, ...s.notices]
+        audience: a.audience, teamShiftId: a.teamShiftId, recipientIds: [...new Set(a.recipientIds)], sentAt: now, sentById: me,
+        ...(a.priority ? { priority: a.priority } : {}), ...(a.expiresAt ? { expiresAt: a.expiresAt } : {}) }, ...s.notices]
       log('notice.sent', `${a.title} → ${a.recipientIds.length}`); break
     }
     case 'decideJoin': {
@@ -265,7 +318,7 @@ export function apply(s0: State, actor: Actor, a: Action, now: string): { state:
       s.joinRequests = s.joinRequests.map((x) => (x.id === j.id ? { ...x, status: a.status } : x))
       if (a.status === 'approved' && a.personId) {
         fresh(s.people, a.personId)
-        s.people = [...s.people, { id: a.personId, propertyId: P, name: j.name, initials: initials(j.name), jobRoleId: j.jobRoleId, title: s.jobRoles.find((r) => r.id === j.jobRoleId)?.name ?? '', catalogue: ['pilot', 'whole'] }]
+        s.people = [...s.people, { id: a.personId, propertyId: P, name: j.name, initials: initials(j.name), jobRoleId: j.jobRoleId, title: s.jobRoles.find((r) => r.id === j.jobRoleId)?.name ?? '', catalogue: ['pilot', 'whole'], status: 'active', hiredAt: now, languages: ['English'] }]
         s.shifts = s.shifts.map((x) => (x.id === j.shiftId ? { ...x, memberIds: [...x.memberIds, a.personId!] } : x))
       }
       log(`join.${a.status}`, j.name); break
@@ -297,7 +350,9 @@ export function apply(s0: State, actor: Actor, a: Action, now: string): { state:
     }
     case 'deleteDraft': {
       const v = version(a.versionId); need(v.authorId === me && v.status === 'draft', 'Only your own drafts can be deleted')
-      s.sopVersions = s.sopVersions.filter((x) => x.id !== v.id); break
+      s.sopVersions = s.sopVersions.filter((x) => x.id !== v.id)
+      if (!s.sopVersions.some((x) => x.sopId === v.sopId)) s.sops = s.sops.filter((x) => x.id !== v.sopId)
+      log('sop.draft_deleted', `${v.code || 'Untitled'} ${v.version}`); break
     }
     case 'submitForReview': {
       const v = version(a.versionId); need(v.authorId === me, 'Only the author can submit'); need(v.status === 'draft' || v.status === 'changes_requested', 'Already submitted')
@@ -344,7 +399,8 @@ export function apply(s0: State, actor: Actor, a: Action, now: string): { state:
     }
     case 'upsertRoom': {
       need(isAdmin(actor) || hasPortal(actor, 'manager', 'senior'), 'Senior managers only'); need(validId(a.room.id), 'Invalid id')
-      const r: Room = { id: a.room.id, propertyId: P, number: str(a.room.number, 12, 'Room').trim() || fail('Room number required'), floor: Number(a.room.floor) || 0, wing: str(a.room.wing ?? '', 40, 'Wing'), yesterdayAttendantId: a.room.yesterdayAttendantId }
+      const r: Room = { id: a.room.id, propertyId: P, number: str(a.room.number, 12, 'Room').trim() || fail('Room number required'), floor: Number(a.room.floor) || 0, wing: str(a.room.wing ?? '', 40, 'Wing'), yesterdayAttendantId: a.room.yesterdayAttendantId,
+        type: a.room.type ? str(a.room.type, 40, 'Type') : undefined, occupancy: a.room.occupancy, vip: a.room.vip, guestName: a.room.guestName ? str(a.room.guestName, 80, 'Guest') : undefined }
       need(!s.rooms.some((x) => x.number === r.number && x.id !== r.id), `Room ${r.number} already exists`)
       s.rooms = s.rooms.some((x) => x.id === r.id) ? s.rooms.map((x) => (x.id === r.id ? r : x)) : [...s.rooms, r]; break
     }
@@ -366,9 +422,57 @@ export function apply(s0: State, actor: Actor, a: Action, now: string): { state:
       need(isAdmin(actor), 'Property admins only'); need(validId(a.person.id), 'Invalid id')
       const name = str(a.person.name, 80, 'Name').trim(); need(name, 'Name required'); need(s.jobRoles.some((r) => r.id === a.person.jobRoleId), 'Choose a job role')
       const p: Person = { id: a.person.id, propertyId: P, name, initials: initials(name), jobRoleId: a.person.jobRoleId, title: str(a.person.title, 80, 'Title') || s.jobRoles.find((r) => r.id === a.person.jobRoleId)!.name,
-        catalogue: a.person.catalogue?.length ? a.person.catalogue : ['pilot', 'whole'] }
+        catalogue: a.person.catalogue?.length ? a.person.catalogue : ['pilot', 'whole'],
+        employeeNo: a.person.employeeNo, email: a.person.email, phone: a.person.phone, hiredAt: a.person.hiredAt, languages: a.person.languages, status: a.person.status ?? 'active' }
       s.people = s.people.some((x) => x.id === p.id) ? s.people.map((x) => (x.id === p.id ? p : x)) : [...s.people, p]; log('admin.person', p.name); break
     }
+    case 'setRoomStatus': {
+      need(mgr, 'Managers only'); const room = s.rooms.find((x) => x.id === a.roomId) ?? fail('Unknown room')
+      s.rooms = s.rooms.map((x) => (x.id === room.id ? { ...x, ...(a.occupancy !== undefined ? { occupancy: a.occupancy } : {}), ...(a.vip !== undefined ? { vip: a.vip } : {}),
+        ...(a.guestName !== undefined ? { guestName: str(a.guestName, 80, 'Guest') || undefined } : {}) } : x)); break
+    }
+    case 'retireSop':
+    case 'restoreSop': {
+      need(auth, 'Authors only'); const sop = s.sops.find((x) => x.id === a.sopId) ?? fail('SOP not found')
+      s.sops = s.sops.map((x) => (x.id !== sop.id ? x : a.type === 'retireSop' ? { ...x, retiredAt: now, retiredById: me } : { ...x, retiredAt: undefined, retiredById: undefined }))
+      log(a.type === 'retireSop' ? 'sop.retired' : 'sop.restored', sop.code); break
+    }
+    case 'note': {
+      // Screen-level audit lines (reminders sent, a view changed). Always attributed to the signed-in person.
+      need(/^[a-z_]+\.[a-z_.]+$/.test(a.action) && a.action.length <= 60, 'Bad audit action')
+      need(!a.action.startsWith('sop.released') && !a.action.startsWith('task.verified'), 'Reserved audit action')
+      log(a.action, str(a.detail, 300, 'Detail')); break
+    }
+    case 'setTaskPriority': {
+      need(mgr, 'Managers only'); const t = task(a.taskId); need(['standard', 'high', 'urgent'].includes(a.priority), 'Bad priority')
+      need(t.status !== 'done' && t.status !== 'cancelled', 'This room is closed')
+      if (t.priority !== a.priority) { patchTask(t.id, { priority: a.priority }); log('task.priority_changed', `${t.id}: ${a.priority}`) }
+      break
+    }
+    case 'createDraft': {
+      need(auth, 'Authors only'); fresh(s.sopVersions, a.version.id)
+      const v: SopVersion = { ...a.version, propertyId: P, status: 'draft', authorId: me, createdAt: now, updatedAt: now, reviews: [],
+        submittedAt: undefined, publishedAt: undefined, effectiveAt: undefined, code: a.version.code.toUpperCase() }
+      validateVersion(v)
+      const existing = s.sops.find((x) => x.id === v.sopId)
+      if (existing) need(!s.sopVersions.some((x) => x.sopId === v.sopId && (x.status === 'draft' || x.status === 'in_review' || x.status === 'changes_requested')), 'This SOP already has a revision open')
+      else { need(validId(v.sopId), 'Invalid id'); s.sops = [...s.sops, { id: v.sopId, propertyId: P, code: v.code, currentVersionId: null, ...(a.department ? { department: str(a.department, 60, 'Department') } : {}) }] }
+      putVersion(v); value = v; log('sop.draft_created', `${v.code || 'Untitled'} ${v.version}`); break
+    }
+    case 'setSopMeta': {
+      need(auth, 'Authors only')
+      const sop = s.sops.find((x) => x.id === a.sopId)
+      const code = a.code !== undefined ? str(a.code, 40, 'Code').toUpperCase() : undefined
+      const department = a.department !== undefined ? str(a.department, 60, 'Department') : undefined
+      if (!sop) {
+        need(s.sopVersions.some((v) => v.sopId === a.sopId && v.authorId === me), 'SOP not found')
+        s.sops = [...s.sops, { id: a.sopId, propertyId: P, code: code ?? '', currentVersionId: null, ...(department ? { department } : {}) }]
+      } else {
+        s.sops = s.sops.map((x) => (x.id !== sop.id ? x : { ...x, ...(department !== undefined ? { department: department || x.department } : {}), ...(code && !x.currentVersionId ? { code } : {}) }))
+      }
+      break
+    }
+    case 'reopenFeedback': { need(auth, 'Authors only'); s.feedback = s.feedback.map((f) => (f.id === a.feedbackId ? { ...f, status: 'open' } : f)); break }
     case 'requestAccess': { log('access.requested', `${str(a.feature, 80, 'Feature')} (${a.tier})`); break }
     case 'updateProperty': {
       need(isAdmin(actor), 'Property admins only')
@@ -378,6 +482,19 @@ export function apply(s0: State, actor: Actor, a: Action, now: string): { state:
     default: fail('Unknown action')
   }
   return { state: s, value }
+}
+
+/** Why a room can't take this assignment right now, or null when it can. */
+export function assignBlocker(s: Pick<State, 'sops' | 'sopVersions' | 'rooms' | 'tasks'>, a: { sopId: string; roomId: string; shiftId: string; start: string }): string | null {
+  const sop = s.sops.find((x) => x.id === a.sopId)
+  if (!sop?.currentVersionId) return 'This SOP has no published version'
+  if (sop.retiredAt) return 'This SOP is retired'
+  if (s.sopVersions.find((x) => x.id === sop.currentVersionId)?.status !== 'published') return 'This SOP has no published version'
+  const room = s.rooms.find((r) => r.id === a.roomId)
+  if (room?.occupancy === 'out_of_order') return `Room ${room.number} is out of order`
+  if (s.tasks.some((x) => x.roomId === a.roomId && x.shiftId === a.shiftId && x.status !== 'done' && x.status !== 'cancelled' && hotelDateKey(x.start) === hotelDateKey(a.start)))
+    return `Room ${room?.number ?? a.roomId} already has open work on this shift`
+  return null
 }
 
 export const initials = (name: string) => name.split(/\s+/).filter(Boolean).map((x) => x[0]!.toUpperCase()).join('').slice(0, 2)
@@ -402,7 +519,7 @@ export function viewFor(s: State, a: Actor): State {
     cover: mgr ? s.cover : mine(s.cover),
     feedback: auth ? s.feedback : s.feedback.filter((f) => f.fromId === me),
     joinRequests: mgr ? s.joinRequests : [],
-    issues: mgr ? s.issues : mine(s.issues),
+    issues: mgr ? s.issues : s.issues.filter((x) => x.reportedById === me),
     audit: senior ? s.audit.slice(0, 2000) : auth ? s.audit.filter((x) => x.action.startsWith('sop.')).slice(0, 500) : mgr ? s.audit.filter((x) => x.action.startsWith('task.')).slice(0, 200) : [],
   }
 }

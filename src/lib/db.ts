@@ -3,17 +3,20 @@
 // the authority. Writes made while the hotel connection is down wait in an outbox and replay in order.
 import { create } from 'zustand'
 import { api, ApiError, OfflineError, uid, wsUrl } from './api'
-import { apply, DomainError, emptyState, type Action, type Actor, type State } from './domain'
+import { apply, assignBlocker, DomainError, emptyState, type Action, type Actor, type State } from './domain'
 import { useSession } from './session'
 import { setHotelTimeZone } from './time'
-import type { AttendanceMark, CoverItem, FeedbackLane, Notice, Priority, ReviewDecision, SopVersion, Task } from './types'
+import type { AttendanceMark, CoverItem, FeedbackLane, Issue, IssueCategory, IssueSeverity, IssueStatus, Notice, Priority, Property, ReviewDecision, Room, SopVersion, Task } from './types'
 
 export { APPROVALS_REQUIRED, REVIEW_REQUIRED, proposeVersion } from './domain'
 
 interface Connection { hotel: 'online' | 'offline' | 'connecting'; checkin: 'ok' | 'attention' }
 type Queued = { action: Action; at: string }
 
+export type DB = Store
 interface Store extends State {
+  /** Convenience list for screens written against multi-property data; always [property]. */
+  properties: Property[]
   ready: boolean; rev: number; connection: Connection; outbox: Queued[]
   /** Last error from a rejected write, shown as a toast. */
   error: string | null
@@ -26,22 +29,37 @@ interface Store extends State {
 
   startTask: (taskId: string) => void
   toggleStep: (taskId: string, stepId: string) => void
-  attachPhoto: (taskId: string, stepId: string, file: File) => Promise<void>
+  attachPhoto: (taskId: string, stepId: string, file?: File) => Promise<void>
   requestVerification: (taskId: string) => void
   verifyTask: (taskId: string, actorId?: string) => void
   endUrgent: (taskId: string, reason: string) => void
   markUrgentSeen: (taskId: string) => void
-  reportIssue: (taskId: string, personId: string, text: string) => void
+  reportIssue: (taskId: string | null, personId: string, text: string, o?: { category?: IssueCategory; severity?: IssueSeverity; title?: string; roomId?: string }) => Issue
+  updateIssue: (id: string, actorId: string, patch: { status?: IssueStatus; assignedToId?: string | null; note?: string; severity?: IssueSeverity }) => void
   resolveIssue: (issueId: string) => void
+  returnTask: (taskId: string, actorId: string, note: string) => boolean
+  cancelTask: (taskId: string, actorId: string, reason: string) => boolean
+  reassignTask: (taskId: string, personId: string, actorId: string) => boolean
+  retireSop: (sopId: string, actorId: string) => void
+  restoreSop: (sopId: string, actorId: string) => void
+  setRoomStatus: (roomId: string, patch: { occupancy?: Room['occupancy']; vip?: boolean; guestName?: string }) => void
+  /** Adds a screen-level line to the audit trail, attributed to the signed-in person. */
+  log: (actorId: string, action: string, detail: string) => void
+  setTaskPriority: (taskId: string, priority: Priority) => boolean
+  createDraft: (v: SopVersion, department?: string) => SopVersion | null
+  setSopMeta: (sopId: string, meta: { department?: string; code?: string }) => void
+  reopenFeedback: (id: string) => void
+  assignBlocker: (t: { sopId: string; roomId: string; shiftId: string; start: string }) => string | null
+  bulkAssign: (items: (Pick<Task, 'shiftId' | 'personId' | 'roomId' | 'start' | 'end' | 'priority' | 'assignedById'> & { sopId: string; notes?: string })[]) => { created: Task[]; skipped: { roomId: string; reason: string }[] }
   checkIn: (personId: string, mark?: AttendanceMark) => void
   endShift: (personId: string, early: boolean) => void
   requestTimeOff: (shiftId: string, date: string, note: string) => void
   openRef: (personId: string, kind: 'sop' | 'notice', refId: string) => void
   acknowledge: (personId: string, kind: 'sop' | 'notice', refId: string, reply?: string) => void
-  assignTask: (t: Pick<Task, 'shiftId' | 'personId' | 'roomId' | 'start' | 'end' | 'priority' | 'assignedById'> & { sopId: string }) => Task | null
+  assignTask: (t: Pick<Task, 'shiftId' | 'personId' | 'roomId' | 'start' | 'end' | 'priority' | 'assignedById'> & { sopId: string; notes?: string }) => Task | null
   setTaskMode: (taskId: string, mode: Task['mode']) => void
   decideCover: (id: string, status: CoverItem['status']) => void
-  approveBackup: (o: { shiftId: string; date: string; personId: string; backupId: string }) => void
+  approveBackup: (o: { shiftId: string; date: string; personId: string; backupId: string; actorId?: string; coverId?: string }) => void
   saveNoticeTemplate: (o: { title: string; body: string; replyNeeded: boolean }) => void
   sendNotice: (n: Omit<Notice, 'id' | 'propertyId' | 'sentAt' | 'sample'> & { sentById: string }) => void
   decideJoin: (id: string, status: 'approved' | 'declined') => void
@@ -57,6 +75,7 @@ interface Store extends State {
 
 const PLACEHOLDER = emptyState({ id: '', name: '', city: '', timeZone: 'UTC', codeScheme: '', defaultTimeTargetMin: 15 })
 const DATA_KEYS = Object.keys(PLACEHOLDER) as (keyof State)[]
+const withProps = (st: State) => ({ ...st, properties: [st.property] })
 const pick = (s: Store): State => Object.fromEntries(DATA_KEYS.map((k) => [k, s[k]])) as unknown as State
 
 const outboxKey = () => `mise-outbox-${useSession.getState().account?.id ?? 'anon'}`
@@ -86,7 +105,7 @@ export const useDB = create<Store>()((set, get) => {
     try {
       const r = await api<{ rev: number; state: State }>('/state')
       setHotelTimeZone(r.state.property.timeZone)
-      set({ ...replayOutbox(r.state), rev: r.rev, ready: true })
+      set({ ...withProps(replayOutbox(r.state)), rev: r.rev, ready: true })
       if (get().connection.hotel !== 'online') set((s) => ({ connection: { ...s.connection, hotel: 'online' } }))
     } catch (e) {
       if (e instanceof OfflineError) set((s) => ({ connection: { ...s.connection, hotel: 'offline' } }))
@@ -136,13 +155,16 @@ export const useDB = create<Store>()((set, get) => {
     }
   }
 
+  /** Runs a write and reports whether the shared rules accepted it locally. */
+  const ok = (fn: () => unknown) => { set({ error: null }); fn(); return get().error === null }
+
   const dispatch = (action: Action): unknown => {
     const at = new Date().toISOString()
     let value: unknown
     try {
       const r = apply(pick(get()), actor(), action, at)
       value = r.value
-      set({ ...r.state })
+      set(withProps(r.state))
     } catch (e) {
       set({ error: e instanceof DomainError ? e.message : 'That did not work' })
       return undefined
@@ -164,7 +186,7 @@ export const useDB = create<Store>()((set, get) => {
   }
 
   return {
-    ...PLACEHOLDER,
+    ...withProps(PLACEHOLDER),
     ready: false, rev: -1, connection: { hotel: 'connecting', checkin: 'ok' }, outbox: [], error: null,
     clearError: () => set({ error: null }),
     load: async () => {
@@ -183,6 +205,7 @@ export const useDB = create<Store>()((set, get) => {
     startTask: (taskId) => { dispatch({ type: 'startTask', taskId }) },
     toggleStep: (taskId, stepId) => { dispatch({ type: 'toggleStep', taskId, stepId }) },
     attachPhoto: async (taskId, stepId, file) => {
+      if (!file) { set({ error: 'Choose a photo to attach' }); return }
       const fd = new FormData(); fd.append('file', file)
       try {
         const { key } = await api<{ key: string }>('/photos', { method: 'POST', body: fd })
@@ -193,8 +216,31 @@ export const useDB = create<Store>()((set, get) => {
     verifyTask: (taskId) => { dispatch({ type: 'verifyTask', taskId }) },
     endUrgent: (taskId, reason) => { dispatch({ type: 'endUrgent', taskId, reason }) },
     markUrgentSeen: (taskId) => { dispatch({ type: 'markUrgentSeen', taskId }) },
-    reportIssue: (taskId, _p, text) => { dispatch({ type: 'reportIssue', id: uid('iss'), taskId, text }) },
-    resolveIssue: (issueId) => { dispatch({ type: 'resolveIssue', issueId }) },
+    reportIssue: (taskId, _p, text, o = {}) => dispatch({ type: 'reportIssue', id: uid('iss'), taskId, text, ...o }) as Issue,
+    updateIssue: (issueId, _a, patch) => { dispatch({ type: 'updateIssue', issueId, ...patch }) },
+    resolveIssue: (issueId) => { dispatch({ type: 'updateIssue', issueId, status: 'resolved' }) },
+    returnTask: (taskId, _a, note) => ok(() => dispatch({ type: 'returnTask', taskId, note })),
+    cancelTask: (taskId, _a, reason) => ok(() => dispatch({ type: 'cancelTask', taskId, reason })),
+    reassignTask: (taskId, personId) => ok(() => dispatch({ type: 'reassignTask', taskId, personId })),
+    retireSop: (sopId) => { dispatch({ type: 'retireSop', sopId }) },
+    restoreSop: (sopId) => { dispatch({ type: 'restoreSop', sopId }) },
+    setRoomStatus: (roomId, patch) => { dispatch({ type: 'setRoomStatus', roomId, ...patch }) },
+    log: (_a, action, detail) => { dispatch({ type: 'note', action, detail }) },
+    setTaskPriority: (taskId, priority) => ok(() => dispatch({ type: 'setTaskPriority', taskId, priority })),
+    createDraft: (version, department) => (dispatch({ type: 'createDraft', version, department }) as SopVersion | undefined) ?? null,
+    setSopMeta: (sopId, meta) => { dispatch({ type: 'setSopMeta', sopId, ...meta }) },
+    reopenFeedback: (feedbackId) => { dispatch({ type: 'reopenFeedback', feedbackId }) },
+    assignBlocker: (t) => assignBlocker(get(), t),
+    bulkAssign: (items) => {
+      const created: Task[] = [], skipped: { roomId: string; reason: string }[] = []
+      for (const it of items) {
+        const why = assignBlocker(get(), it)
+        if (why) { skipped.push({ roomId: it.roomId, reason: why }); continue }
+        const t = get().assignTask(it)
+        if (t) created.push(t); else skipped.push({ roomId: it.roomId, reason: get().error ?? 'Could not be assigned' })
+      }
+      return { created, skipped }
+    },
     checkIn: (_p, mark) => { dispatch({ type: 'checkIn', id: uid('att'), mark }) },
     endShift: (_p, early) => { dispatch({ type: 'endShift', id: uid('cov'), early }) },
     requestTimeOff: (shiftId, date, note) => { dispatch({ type: 'requestTimeOff', id: uid('cov'), shiftId, date, note }) },
@@ -207,9 +253,9 @@ export const useDB = create<Store>()((set, get) => {
     assignTask: ({ assignedById: _a, ...t }) => (dispatch({ type: 'assignTask', id: uid('task'), ...t, priority: t.priority as Priority }) as Task | undefined) ?? null,
     setTaskMode: (taskId, mode) => { dispatch({ type: 'setTaskMode', taskId, mode }) },
     decideCover: (coverId, status) => { dispatch({ type: 'decideCover', coverId, status }) },
-    approveBackup: (o) => { dispatch({ type: 'approveBackup', id: uid('cov'), ...o }) },
+    approveBackup: ({ actorId: _a, ...o }) => { dispatch({ type: 'approveBackup', id: uid('cov'), ...o }) },
     saveNoticeTemplate: (o) => { dispatch({ type: 'saveNoticeTemplate', id: uid('ntc'), ...o }) },
-    sendNotice: ({ sentById: _s, ...n }) => { dispatch({ type: 'sendNotice', id: uid('ntc'), title: n.title, body: n.body, replyNeeded: n.replyNeeded, audience: n.audience, teamShiftId: n.teamShiftId, recipientIds: n.recipientIds }) },
+    sendNotice: ({ sentById: _s, ...n }) => { dispatch({ type: 'sendNotice', id: uid('ntc'), title: n.title, body: n.body, replyNeeded: n.replyNeeded, audience: n.audience, teamShiftId: n.teamShiftId, recipientIds: n.recipientIds, priority: n.priority, expiresAt: n.expiresAt }) },
     decideJoin: (joinId, status) => { dispatch({ type: 'decideJoin', joinId, status, personId: status === 'approved' ? uid('person') : undefined }) },
     saveDraft: (version) => (dispatch({ type: 'saveDraft', version }) as SopVersion | undefined) ?? version,
     newDraftFrom: (versionId, _a, seedNote) => dispatch({ type: 'newDraftFrom', id: uid('ver'), sopId: uid('sop'), versionId, seedNote }) as SopVersion,

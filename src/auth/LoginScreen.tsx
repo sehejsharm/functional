@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { CornerDownLeft, Minimize2 } from 'lucide-react'
+import { CornerDownLeft, History, Minimize2, ShieldCheck, WifiOff } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Button, HelpBadge, IconBadge, Logo } from '@/components/ui'
@@ -15,11 +15,14 @@ export function LoginScreen() {
   const nav = useNavigate()
   const signIn = useSession((s) => s.signIn)
   const [value, setValue] = useState('')
-  const [error, setError] = useState(0)
   const [message, setMessage] = useState('That passkey did not match. Try again.')
   const [busy, setBusy] = useState(false)
+  const [server, setServer] = useState<'checking' | 'up' | 'down'>('checking')
   const [needsSetup, setNeedsSetup] = useState(false)
-  useEffect(() => { api<{ needsSetup: boolean }>('/setup/status').then((r) => setNeedsSetup(r.needsSetup)).catch(() => {}) }, [])
+  useEffect(() => {
+    api<{ needsSetup: boolean }>('/setup/status').then((r) => { setServer('up'); setNeedsSetup(r.needsSetup) }).catch(() => setServer('down'))
+  }, [])
+  const [error, setError] = useState(0)
   const [help, setHelp] = useState(false)
   const [compact, setCompact] = useState(false)
 
@@ -27,8 +30,7 @@ export function LoginScreen() {
     if (!value || busy) return
     setBusy(true)
     try {
-      const portal = await signIn(value)
-      nav(`/${portal}`)
+      nav(`/${await signIn(value)}`)
     } catch (e) {
       setMessage(e instanceof ApiError ? e.message : 'The hotel server cannot be reached. Check the connection and try again.')
       setError((n) => n + 1)
@@ -53,9 +55,8 @@ export function LoginScreen() {
         </div>
 
         <div className="relative z-10 mx-auto my-auto w-full max-w-md py-10">
-          <div className="eyebrow mb-3">Aurora Grand Colombo</div>
-          <h1 className="mb-3 text-5xl font-bold leading-[1.02] text-white sm:text-6xl">Every shift,<br />a little better.</h1>
-          <p className="mb-8 text-sage-300">Step inside your hotel workspace.</p>
+          <h1 className="mb-3 font-display text-5xl font-bold leading-[1.02] text-white sm:text-6xl">Every shift,<br />a little better.</h1>
+          <p className="mb-8 text-sage-200">Sign in to your hotel workspace — standards, rooms and teams in one place.</p>
 
           <form onSubmit={(e) => { e.preventDefault(); void submit() }}>
             <PassphraseGrid length={PASSPHRASE_LENGTH} value={value} error={error > 0}
@@ -63,7 +64,7 @@ export function LoginScreen() {
             <AnimatePresence>
               {error > 0 && (
                 <motion.div id="passkey-error" role="alert" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                  className="mt-3 flex items-center justify-between rounded-xl border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">
+                  className="mt-3 flex items-center justify-between gap-3 rounded-cell border border-[#ff9b8c]/40 bg-[#ff9b8c]/10 px-3 py-2 text-sm text-[#ffc2b8]">
                   <span>{message}</span>
                   <span className="flex items-center gap-1 text-xs opacity-80"><CornerDownLeft size={12} /> Press Enter to retry.</span>
                 </motion.div>
@@ -72,9 +73,19 @@ export function LoginScreen() {
             <Button type="submit" variant="gold" size="lg" className="mt-6 w-full" disabled={!value || busy}>{busy ? 'Checking…' : 'Enter workspace'}</Button>
           </form>
           {needsSetup
-            ? <p className="mt-4 text-center text-sm text-sage-300">New to Mise? <Link to="/setup" className="text-gold-400 hover:underline">Set up your hotel</Link></p>
-            : <p className="mt-4 text-center text-xs text-sage-300/70">Your passkey comes from your property admin.</p>}
+            ? <p className="mt-4 text-center text-sm text-sage-200">New to Mise? <Link to="/setup" className="text-gold-400 hover:underline">Set up your hotel</Link></p>
+            : <p className="mt-4 text-center text-xs text-sage-300/80">Your passkey comes from your property admin.</p>}
+          <ul className="mt-10 grid grid-cols-3 gap-3 border-t border-white/10 pt-6 text-2xs text-sage-300">
+            <li className="flex flex-col items-center gap-1.5 text-center"><ShieldCheck size={16} className="text-gold-400" />Role-based access</li>
+            <li className="flex flex-col items-center gap-1.5 text-center"><History size={16} className="text-gold-400" />Full audit trail</li>
+            <li className="flex flex-col items-center gap-1.5 text-center"><WifiOff size={16} className="text-gold-400" />Works offline</li>
+          </ul>
         </div>
+        <footer className="relative z-10 flex flex-wrap items-center justify-between gap-2 text-2xs text-sage-300/70">
+          <span>© {new Date().getFullYear()} Mise · Hotel service execution</span>
+          <span className="flex items-center gap-1.5"><span className={`h-1.5 w-1.5 rounded-full ${server === 'up' ? 'bg-[#5cb278]' : server === 'down' ? 'bg-[#ff9b8c]' : 'bg-sage-300'}`} />
+            {server === 'up' ? 'Hotel server online' : server === 'down' ? 'Hotel server unreachable' : 'Checking the hotel server…'}</span>
+        </footer>
       </main>
       <HelpDrawer open={help} onClose={() => setHelp(false)} portal="login" />
     </div>

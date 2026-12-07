@@ -6,3 +6,6 @@ dist
 *.tsbuildinfo
 .dev.vars
 worker/.wrangler
+
+# Agent worktrees
+.claude/worktrees/

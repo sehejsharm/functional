@@ -1,7 +1,7 @@
 import clsx from 'clsx'
 import { Copy, KeyRound, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Avatar, Button, Drawer, Empty, PageHeader, Pill, Section, Tabs } from '@/components/ui'
+import { Avatar, Button, Drawer, Empty, Pill, Section } from '@/components/ui'
 import { api, uid } from '@/lib/api'
 import { byId, useDB } from '@/lib/db'
 import { tierLabel } from '@/lib/permissions'
@@ -10,28 +10,8 @@ import type { Person, Portal, Room, Shift, Tier } from '@/lib/types'
 
 type Grant = { portal: Portal; tier: Tier }
 type AccountRow = { id: string; personId: string; name: string; grants: Grant[]; disabled: boolean }
-type TabId = 'people' | 'shifts' | 'rooms' | 'roles' | 'property' | 'requests'
 const PORTALS: Portal[] = ['employee', 'manager', 'author']
 import { TIME_ZONES as ZONES } from '@/lib/zones'
-
-export function PlatformFoundation() {
-  const [tab, setTab] = useState<TabId>('people')
-  return (
-    <div className="space-y-6">
-      <PageHeader eyebrow="Administration" title="Platform foundation" tagline="Who works here, where, and when." />
-      <Tabs value={tab} onChange={setTab} items={[
-        { id: 'people', label: 'People & access' }, { id: 'shifts', label: 'Shifts' }, { id: 'rooms', label: 'Rooms' },
-        { id: 'roles', label: 'Job roles' }, { id: 'property', label: 'Property' }, { id: 'requests', label: 'Access requests' },
-      ]} />
-      {tab === 'people' && <People />}
-      {tab === 'shifts' && <Shifts />}
-      {tab === 'rooms' && <Rooms />}
-      {tab === 'roles' && <Roles />}
-      {tab === 'property' && <PropertySettings />}
-      {tab === 'requests' && <AccessRequests />}
-    </div>
-  )
-}
 
 function PasskeyReveal({ passkey, name, onClose }: { passkey: string | null; name: string; onClose: () => void }) {
   const [copied, setCopied] = useState(false)
@@ -64,7 +44,7 @@ function GrantPicker({ value, onChange }: { value: Grant[]; onChange: (g: Grant[
   )
 }
 
-function People() {
+export function People() {
   const { people, jobRoles, send } = useDB()
   const [accounts, setAccounts] = useState<AccountRow[]>([])
   const [err, setErr] = useState('')
@@ -131,7 +111,7 @@ function People() {
   )
 }
 
-function Shifts() {
+export function Shifts() {
   const { shifts, people, dispatch } = useDB()
   const [edit, setEdit] = useState<Shift | null>(null)
   const blank = (): Shift => ({ id: uid('shift'), propertyId: '', name: '', start: '06:00', end: '14:00', staffTarget: 2, team: 'Housekeeping', memberIds: [] })
@@ -167,7 +147,7 @@ function Shifts() {
   )
 }
 
-function Rooms() {
+export function Rooms() {
   const { rooms, dispatch } = useDB()
   const [n, setN] = useState(''); const [floor, setFloor] = useState(''); const [wing, setWing] = useState('')
   const [bulk, setBulk] = useState('')
@@ -196,7 +176,7 @@ function Rooms() {
   )
 }
 
-function Roles() {
+export function JobRolesAdmin() {
   const { jobRoles, dispatch } = useDB()
   const [name, setName] = useState(''); const [team, setTeam] = useState('Housekeeping')
   return (
@@ -215,7 +195,7 @@ function Roles() {
   )
 }
 
-function PropertySettings() {
+export function PropertySettings() {
   const { property, dispatch } = useDB()
   const [p, setP] = useState(property)
   useEffect(() => setP(property), [property])
@@ -241,7 +221,7 @@ function PropertySettings() {
   )
 }
 
-function AccessRequests() {
+export function AccessRequests() {
   const { audit, people } = useDB()
   const reqs = audit.filter((a) => a.action === 'access.requested')
   return (

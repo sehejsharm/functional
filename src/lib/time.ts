@@ -72,3 +72,9 @@ export function shiftWindow(shift: { start: string; end: string }, now = Date.no
   return shiftWindowOn(shift, today)
 }
 export const isLive = (shift: { start: string; end: string }, now = Date.now()) => { const w = shiftWindow(shift, now); return w.start <= now && now < w.end }
+
+/** "14:00" → "02:00 PM", matching fTime's style. */
+export const fClock = (hm: string) => {
+  const [h, m] = hm.split(':').map(Number)
+  return `${String(((h + 11) % 12) + 1).padStart(2, '0')}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
+}

@@ -10,7 +10,10 @@
     "typecheck": "tsc -b && tsc -p worker",
     "dev:api": "cd worker && wrangler dev",
     "db:migrate:local": "cd worker && wrangler d1 migrations apply mise --local",
-    "deploy:api": "bash scripts/deploy-cloudflare.sh"
+    "deploy:api": "bash scripts/deploy-cloudflare.sh",
+    "e2e:smoke": "node e2e/smoke.cjs",
+    "e2e:nav": "node e2e/navigation.cjs",
+    "e2e:flow": "node e2e/core-flow.cjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",
