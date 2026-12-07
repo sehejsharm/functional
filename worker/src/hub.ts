@@ -34,6 +34,14 @@ export class PropertyHub extends DurableObject<Env> {
         if (COLLECTIONS.includes(c)) (s[c] as unknown[]).push(JSON.parse(row.json))
       }
       s.audit.sort((a, b) => b.at.localeCompare(a.at))
+      // Incidents saved before the redesign used a simpler shape; bring them up to date on load.
+      s.issues = s.issues.map((i) => {
+        const old = i as unknown as { personId?: string; reportedById?: string; updates?: unknown[] }
+        if (old.updates) return i
+        const by = old.reportedById ?? old.personId ?? ''
+        return { ...i, reportedById: by, category: i.category ?? 'other', severity: i.severity ?? 'medium', title: i.title ?? i.text.slice(0, 80),
+          updates: [{ at: i.at, byId: by, text: 'Reported', status: 'open' as const }] }
+      })
       this.state = s
       this.rev = Number(sql.exec<{ json: string }>("SELECT json FROM meta WHERE key = 'rev'").toArray()[0]?.json ?? 0)
     })
